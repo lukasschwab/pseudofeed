@@ -38,4 +38,18 @@ func TestParseSharedFromAndroid(t *testing.T) {
 		_, _, ok := parseSharedFromAndroid(data)
 		assert.False(t, ok)
 	})
+
+	t.Run("text fragment", func(t *testing.T) {
+		title, url, ok := parseSharedFromAndroid("Some Title https://example.com/page#:~:text=foo")
+		assert.True(t, ok)
+		assert.Equal(t, "Some Title", title)
+		assert.Equal(t, "https://example.com/page", url)
+	})
+
+	t.Run("fragment and text fragment", func(t *testing.T) {
+		title, url, ok := parseSharedFromAndroid("Some Title https://example.com/page#header:~:text=foo")
+		assert.True(t, ok)
+		assert.Equal(t, "Some Title", title)
+		assert.Equal(t, "https://example.com/page#header", url)
+	})
 }

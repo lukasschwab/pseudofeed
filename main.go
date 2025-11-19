@@ -188,6 +188,8 @@ func main() {
 }
 
 func toNewItem(data string, now time.Time) jsonfeed.Item {
+	// Drop the :~:text pseudo-ID component if present.
+
 	title, url, ok := parseSharedFromAndroid(data)
 	if !ok {
 		// We can't extract a URL, so just treat the whole data as both title
@@ -230,6 +232,9 @@ func parseSharedFromAndroid(data string) (title, url string, ok bool) {
 	} else if parsed.Host == "" {
 		log.Info("Failed parsing URL: no host")
 		return "", data, false
+	} else if idx := strings.Index(parsed.Fragment, ":~:"); idx != -1 {
+		parsed.Fragment = parsed.Fragment[:idx]
+		url = parsed.String()
 	}
 
 	return title, url, true
