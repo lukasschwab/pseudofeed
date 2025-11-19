@@ -2,9 +2,26 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/peterldowns/testy/assert"
 )
+
+func TestToNewItem(t *testing.T) {
+	t.Run("text fragment", func(t *testing.T) {
+		item := toNewItem("https://example.com/page#:~:text=foo", time.Now())
+		assert.Equal(t, "https://example.com/page", item.ID)
+		assert.Equal(t, "https://example.com/page", item.Title)
+		assert.Equal(t, "https://example.com/page", item.URL)
+	})
+
+	t.Run("fragment and text fragment", func(t *testing.T) {
+		item := toNewItem("https://example.com/page#header:~:text=foo", time.Now())
+		assert.Equal(t, "https://example.com/page#header", item.ID)
+		assert.Equal(t, "https://example.com/page#header", item.Title)
+		assert.Equal(t, "https://example.com/page#header", item.URL)
+	})
+}
 
 func TestParseSharedFromAndroid(t *testing.T) {
 	t.Run("standard wikipedia", func(t *testing.T) {

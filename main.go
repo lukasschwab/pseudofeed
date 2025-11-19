@@ -188,13 +188,17 @@ func main() {
 }
 
 func toNewItem(data string, now time.Time) jsonfeed.Item {
-	// Drop the :~:text pseudo-ID component if present.
-
 	title, url, ok := parseSharedFromAndroid(data)
 	if !ok {
-		// We can't extract a URL, so just treat the whole data as both title
-		// and URL. May result in broken links, but that's better than dropping
-		// the request.
+		// We can't split an Android share string, so just treat the whole data
+		// as the URL and also use the URL as a title.
+		//
+		// We can also attempt to parse and normalize the URL, but if data isn't
+		// a parseable URL just pass it on unchanged.
+		if parsed, err := neturl.Parse(url); err == nil {
+			parsed.Fragment, _, _ = strings.Cut(parsed.Fragment, ":~:")
+			data = parsed.String()
+		}
 		title, url = data, data
 	}
 	return jsonfeed.Item{
@@ -225,17 +229,17 @@ func parseSharedFromAndroid(data string) (title, url string, ok bool) {
 	}
 	title, url = data[:lastSpace], data[lastSpace+1:]
 
-	// Sanity-check the URL format.
-	if parsed, err := neturl.Parse(url); err != nil {
+	// Sanity-check the and normalize the extracted URL.
+	parsed, err := neturl.Parse(url)
+	if err != nil {
 		log.Infof("Failed parsing URL: %v", err)
 		return "", data, false
 	} else if parsed.Host == "" {
 		log.Info("Failed parsing URL: no host")
 		return "", data, false
-	} else if idx := strings.Index(parsed.Fragment, ":~:"); idx != -1 {
-		parsed.Fragment = parsed.Fragment[:idx]
-		url = parsed.String()
 	}
+	parsed.Fragment, _, _ = strings.Cut(parsed.Fragment, ":~:")
+	url = parsed.String()
 
 	return title, url, true
 }
