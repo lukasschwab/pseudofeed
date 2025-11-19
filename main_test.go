@@ -2,9 +2,26 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/peterldowns/testy/assert"
 )
+
+func TestToNewItem(t *testing.T) {
+	t.Run("text fragment", func(t *testing.T) {
+		item := toNewItem("https://example.com/page#:~:text=foo", time.Now())
+		assert.Equal(t, "https://example.com/page", item.ID)
+		assert.Equal(t, "https://example.com/page", item.Title)
+		assert.Equal(t, "https://example.com/page", item.URL)
+	})
+
+	t.Run("fragment and text fragment", func(t *testing.T) {
+		item := toNewItem("https://example.com/page#header:~:text=foo", time.Now())
+		assert.Equal(t, "https://example.com/page#header", item.ID)
+		assert.Equal(t, "https://example.com/page#header", item.Title)
+		assert.Equal(t, "https://example.com/page#header", item.URL)
+	})
+}
 
 func TestParseSharedFromAndroid(t *testing.T) {
 	t.Run("standard wikipedia", func(t *testing.T) {
@@ -37,5 +54,19 @@ func TestParseSharedFromAndroid(t *testing.T) {
 		data := "en.m.wikipedia.org/wiki/The_Life_and_Opinions_of_Tristram_Shandy,_Gentleman"
 		_, _, ok := parseSharedFromAndroid(data)
 		assert.False(t, ok)
+	})
+
+	t.Run("text fragment", func(t *testing.T) {
+		title, url, ok := parseSharedFromAndroid("Some Title https://example.com/page#:~:text=foo")
+		assert.True(t, ok)
+		assert.Equal(t, "Some Title", title)
+		assert.Equal(t, "https://example.com/page", url)
+	})
+
+	t.Run("fragment and text fragment", func(t *testing.T) {
+		title, url, ok := parseSharedFromAndroid("Some Title https://example.com/page#header:~:text=foo")
+		assert.True(t, ok)
+		assert.Equal(t, "Some Title", title)
+		assert.Equal(t, "https://example.com/page#header", url)
 	})
 }
