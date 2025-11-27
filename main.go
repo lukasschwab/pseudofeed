@@ -17,6 +17,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/log"
 	"github.com/gofiber/fiber/v2/middleware/logger"
+	"github.com/google/uuid"
 	"github.com/lukasschwab/go-jsonfeed"
 	opt "github.com/lukasschwab/optional"
 )
@@ -202,7 +203,7 @@ func toNewItem(data string, now time.Time) jsonfeed.Item {
 		title, url = data, data
 	}
 	return jsonfeed.Item{
-		ID:            url,
+		ID:            uuid.New().String(),
 		Title:         title,
 		URL:           url,
 		ExternalURL:   url,
