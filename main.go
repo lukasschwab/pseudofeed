@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"flag"
+	"log"
 	"slices"
 	"strings"
 
@@ -14,9 +15,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/log"
-	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/google/uuid"
 	"github.com/lukasschwab/go-jsonfeed"
 	opt "github.com/lukasschwab/optional"
@@ -43,7 +41,7 @@ func init() {
 
 	// Initialize the feed file if it doesn't exist.
 	if _, err := os.Stat(file); os.IsNotExist(err) {
-		log.Info("Creating new feed file: " + file)
+		log.Println("Creating new feed file: " + file)
 		feed := jsonfeed.NewFeed("Pseudofeed Pages", []jsonfeed.Item{})
 		bytes, err := feed.ToJSON()
 		if err != nil {
@@ -61,120 +59,7 @@ func init() {
 }
 
 func main() {
-	log.Info("Using feed file: " + file)
-
-	app := fiber.New()
-	app.Use(logger.New())
-
-	app.Get("/feed.json", func(c *fiber.Ctx) error {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Error reading file",
-				"raw":   err.Error(),
-			})
-		}
-		return c.Send(raw)
-	})
-
-	app.Get("/", func(c *fiber.Ctx) error {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Error reading file",
-				"raw":   err.Error(),
-			})
-		}
-
-		feed, err := jsonfeed.Parse(raw)
-		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Error parsing JSON",
-				"raw":   err.Error(),
-			})
-		}
-
-		slices.Reverse(feed.Items)
-		// Make the dates human-readable.
-		for i := range feed.Items {
-			feed.Items[i].DatePublished = parseDate(feed.Items[i].DatePublished)
-		}
-
-		c.Response().Header.Set("Content-Type", "text/html; charset=utf-8")
-		if err := tmpl.Execute(c, feed.Items); err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Error executing template",
-				"raw":   err.Error(),
-			})
-		}
-
-		return nil
-	})
-
-	app.Post("/", func(c *fiber.Ctx) error {
-		type Request struct {
-			URL string `json:"url"`
-		}
-
-		req := new(Request)
-		if err := c.BodyParser(req); err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "Invalid request",
-				"raw":   err.Error(),
-			})
-		}
-		if req.URL == "" {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "URL is required",
-			})
-		}
-
-		item := toNewItem(req.URL, time.Now())
-
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Error reading file",
-				"raw":   err.Error(),
-			})
-		}
-
-		feed, err := jsonfeed.Parse(raw)
-		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Error parsing stored feed",
-				"raw":   err.Error(),
-			})
-		}
-
-		feed.Items = append(feed.Items, item)
-		if err := feed.Validate(); err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Generated invalid feed",
-				"raw":   err.Error(),
-			})
-		}
-
-		bytes, err := json.MarshalIndent(feed, "", "\t")
-		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Error marshaling JSON",
-				"raw":   err.Error(),
-			})
-		}
-
-		if err := os.WriteFile(file, bytes, 0644); err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Error writing file",
-				"raw":   err.Error(),
-			})
-		}
-
-		return nil
-	})
-
 	port := flag.String("port", "8081", "Port to run the server on")
-
 	flag.Parse()
 	if port == nil || *port == "" {
 		panic("Port is required")
@@ -183,9 +68,123 @@ func main() {
 		*port = ":" + *port
 	}
 
-	if err := app.Listen(*port); err != nil {
+	log.Println("Using feed file: " + file)
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /feed.json", handleFeedJSON)
+	mux.HandleFunc("GET /", handleIndex)
+	mux.HandleFunc("POST /", handleCreate)
+
+	handler := loggingMiddleware(mux)
+
+	log.Printf("Listening on %s", *port)
+	if err := http.ListenAndServe(*port, handler); err != nil {
 		panic(err)
 	}
+}
+
+func loggingMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start))
+	})
+}
+
+func writeJSONError(w http.ResponseWriter, status int, errMsg string, raw error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	resp := map[string]string{"error": errMsg}
+	if raw != nil {
+		resp["raw"] = raw.Error()
+	}
+	json.NewEncoder(w).Encode(resp)
+}
+
+func handleFeedJSON(w http.ResponseWriter, r *http.Request) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Error reading file", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(raw)
+}
+
+func handleIndex(w http.ResponseWriter, r *http.Request) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Error reading file", err)
+		return
+	}
+
+	feed, err := jsonfeed.Parse(raw)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Error parsing JSON", err)
+		return
+	}
+
+	slices.Reverse(feed.Items)
+	// Make the dates human-readable.
+	for i := range feed.Items {
+		feed.Items[i].DatePublished = parseDate(feed.Items[i].DatePublished)
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := tmpl.Execute(w, feed.Items); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Error executing template", err)
+		return
+	}
+}
+
+func handleCreate(w http.ResponseWriter, r *http.Request) {
+	type Request struct {
+		URL string `json:"url"`
+	}
+
+	req := new(Request)
+	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "Invalid request", err)
+		return
+	}
+	if req.URL == "" {
+		writeJSONError(w, http.StatusBadRequest, "URL is required", nil)
+		return
+	}
+
+	item := toNewItem(req.URL, time.Now())
+
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Error reading file", err)
+		return
+	}
+
+	feed, err := jsonfeed.Parse(raw)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Error parsing stored feed", err)
+		return
+	}
+
+	feed.Items = append(feed.Items, item)
+	if err := feed.Validate(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Generated invalid feed", err)
+		return
+	}
+
+	bytes, err := json.MarshalIndent(feed, "", "\t")
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Error marshaling JSON", err)
+		return
+	}
+
+	if err := os.WriteFile(file, bytes, 0644); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Error writing file", err)
+		return
+	}
+
+	w.WriteHeader(http.StatusCreated)
 }
 
 func toNewItem(data string, now time.Time) jsonfeed.Item {
@@ -233,10 +232,10 @@ func parseSharedFromAndroid(data string) (title, url string, ok bool) {
 	// Sanity-check the and normalize the extracted URL.
 	parsed, err := neturl.Parse(url)
 	if err != nil {
-		log.Infof("Failed parsing URL: %v", err)
+		log.Printf("Failed parsing URL: %v", err)
 		return "", data, false
 	} else if parsed.Host == "" {
-		log.Info("Failed parsing URL: no host")
+		log.Println("Failed parsing URL: no host")
 		return "", data, false
 	}
 	parsed.Fragment, _, _ = strings.Cut(parsed.Fragment, ":~:")
