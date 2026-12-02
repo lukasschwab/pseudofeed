@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/lukasschwab/go-jsonfeed"
 )
 
 func handleShare(w http.ResponseWriter, r *http.Request) {
@@ -28,15 +30,12 @@ func handleShare(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not read the shared form.", http.StatusBadRequest)
 		return
 	}
-	link, title := sharedLink(r.PostForm)
-	if link == "" {
+	item, ok := sharedLink(r.PostForm)
+	if !ok {
 		http.Error(w, "Nothing saved: share an HTTP or HTTPS link.", http.StatusBadRequest)
 		return
 	}
-	item := toNewItem(link, time.Now())
-	if title != "" {
-		item.Title = title
-	}
+
 	if err := saveItem(item); err != nil {
 		log.Printf("Saving shared link: %v", err)
 		http.Error(w, "Could not save the shared link.", http.StatusInternalServerError)
@@ -45,8 +44,8 @@ func handleShare(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func sharedLink(form url.Values) (link, title string) {
-	title = strings.TrimSpace(form.Get("title"))
+func sharedLink(form url.Values) (jsonfeed.Item, bool) {
+	title := strings.TrimSpace(form.Get("title"))
 	// Some Android senders provide "Article title\nhttps://…" in text
 	// instead of populating the dedicated URL field.
 	for _, field := range []string{"url", "text", "title"} {
@@ -59,8 +58,12 @@ func sharedLink(form url.Values) (link, title string) {
 			if field == "title" || (title == "" && field == "text") {
 				title = strings.TrimSpace(value[:strings.Index(value, word)])
 			}
-			return word, title
+			item := toNewItem(word, time.Now())
+			if title != "" {
+				item.Title = title
+			}
+			return item, true
 		}
 	}
-	return "", ""
+	return jsonfeed.Item{}, false
 }
