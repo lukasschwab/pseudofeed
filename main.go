@@ -86,6 +86,10 @@ func newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	assets := http.FileServerFS(staticFiles)
 	mux.Handle("GET /static/", assets)
+	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		http.ServeFileFS(w, r, staticFiles, "static/sw.js")
+	})
 	mux.HandleFunc("GET /static/site.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		assets.ServeHTTP(w, r)

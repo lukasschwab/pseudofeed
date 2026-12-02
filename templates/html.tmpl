@@ -6,6 +6,12 @@
     <link rel="icon" type="image/png" sizes="32x32" href="./static/favicon-32x32.png">
     <link rel="icon" type="image/png" sizes="16x16" href="./static/favicon-16x16.png">
     <link rel="manifest" href="./static/site.webmanifest">
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js', {scope: '/share'})
+                .catch(err => console.warn('Could not register share worker:', err));
+        }
+    </script>
     <style>
         body {
             font-size: x-large;
