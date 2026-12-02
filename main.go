@@ -1,9 +1,10 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -26,6 +27,9 @@ const (
 
 //go:embed templates/html.tmpl
 var htmlTemplate string
+
+//go:embed static
+var staticFiles embed.FS
 
 var (
 	file string
@@ -70,18 +74,27 @@ func main() {
 
 	log.Println("Using feed file: " + file)
 
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("GET /feed.json", handleFeedJSON)
-	mux.HandleFunc("GET /", handleIndex)
-	mux.HandleFunc("POST /", handleCreate)
-
-	handler := loggingMiddleware(mux)
+	handler := loggingMiddleware(newMux())
 
 	log.Printf("Listening on %s", *port)
 	if err := http.ListenAndServe(*port, handler); err != nil {
 		panic(err)
 	}
+}
+
+func newMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	assets := http.FileServerFS(staticFiles)
+	mux.Handle("GET /static/", assets)
+	mux.HandleFunc("GET /static/site.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json")
+		assets.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /feed.json", handleFeedJSON)
+	mux.HandleFunc("GET /{$}", handleIndex)
+	mux.HandleFunc("POST /{$}", handleCreate)
+	mux.HandleFunc("POST /share", handleShare)
+	return mux
 }
 
 func loggingMiddleware(next http.Handler) http.Handler {
@@ -153,38 +166,35 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	item := toNewItem(req.URL, time.Now())
+	if err := saveItem(toNewItem(req.URL, time.Now())); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Could not save item", err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
 
+func saveItem(item jsonfeed.Item) error {
 	raw, err := os.ReadFile(file)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Error reading file", err)
-		return
+		return err
 	}
 
 	feed, err := jsonfeed.Parse(raw)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Error parsing stored feed", err)
-		return
+		return fmt.Errorf("parsing stored feed: %w", err)
 	}
 
 	feed.Items = append(feed.Items, item)
 	if err := feed.Validate(); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Generated invalid feed", err)
-		return
+		return fmt.Errorf("validating feed: %w", err)
 	}
 
 	bytes, err := json.MarshalIndent(feed, "", "\t")
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Error marshaling JSON", err)
-		return
+		return err
 	}
 
-	if err := os.WriteFile(file, bytes, 0644); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Error writing file", err)
-		return
-	}
-
-	w.WriteHeader(http.StatusCreated)
+	return os.WriteFile(file, bytes, 0644)
 }
 
 func toNewItem(data string, now time.Time) jsonfeed.Item {

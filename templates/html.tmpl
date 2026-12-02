@@ -1,10 +1,7 @@
 <head>
     <title>pseudofeed</title>
     <meta charset="UTF-8">
-    <link rel="icon" href="./static/favicon.ico">
-    <link rel="apple-touch-icon" sizes="180x180" href="./static/apple-touch-icon.png">
-    <link rel="icon" type="image/png" sizes="32x32" href="./static/favicon-32x32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="./static/favicon-16x16.png">
+    <link rel="icon" href="/static/pf-192.png">
     <link rel="manifest" href="./static/site.webmanifest">
     <style>
         body {
@@ -80,10 +77,7 @@
 
 <details>
     <summary>Add an item...</summary>
-    <form id="textForm" 
-        action="/" method="post" target="oubliette"
-        onsubmit="this.submit(); window.location.reload(); return false;"
-    >
+    <form action="/share" method="post">
         <div class="form-group">
             <label for="url">URL</label>
             <input type="url" class="form-control" id="url" name="url" required>
@@ -91,8 +85,7 @@
         <label>Submit</label>
         <button type="submit" class="btn btn-primary">Submit</button>
     </form>
-    <!-- Direct the AJAX response to this hidden iframe: prevent replacing DOM with JSON. -->
-    <iframe name="oubliette" style="display: none;"></iframe>
+
 </details>
 
 <table class="table">
