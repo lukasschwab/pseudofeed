@@ -1,0 +1,60 @@
+name: Go
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: go test ./...
+      - name: Vet
+        run: go vet ./...
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Set artifact name
+        id: artifact
+        run: echo "name=pseudofeed.linux-arm64@$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Build
+        env:
+          CGO_ENABLED: 0
+          GOOS: linux
+          GOARCH: arm64
+          ARTIFACT: ${{ steps.artifact.outputs.name }}
+        run: go build -buildvcs=true -o "$ARTIFACT" .
+      - name: Verify binary revision
+        env:
+          ARTIFACT: ${{ steps.artifact.outputs.name }}
+        run: |
+          set -o pipefail
+          revision=$(./"$ARTIFACT" --version | jq -er '.settings["vcs.revision"]')
+          expected=$(git rev-parse HEAD)
+          if [[ "$revision" != "$expected" ]]; then
+            echo "Binary revision $revision does not match checked-out revision $expected" >&2
+            exit 1
+          fi
+      - name: Upload
+        uses: actions/upload-artifact@v6
+        with:
+          if-no-files-found: error
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ steps.artifact.outputs.name }}

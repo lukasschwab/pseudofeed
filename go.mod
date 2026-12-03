@@ -1,6 +1,6 @@
 module github.com/lukasschwab/pseudofeed
 
-go 1.24.2
+go 1.27.4
 
 require (
 	github.com/lukasschwab/go-jsonfeed v0.0.0-20230404010820-b3721e75769e

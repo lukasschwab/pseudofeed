@@ -36,7 +36,7 @@ var (
 	tmpl *template.Template
 )
 
-func init() {
+func initFeed() {
 	userConfigDir, err := os.UserConfigDir()
 	if err != nil {
 		panic(err)
@@ -64,7 +64,18 @@ func init() {
 
 func main() {
 	port := flag.String("port", "8081", "Port to run the server on")
+	version := flag.Bool("version", false, "Print build information as JSON and exit")
 	flag.Parse()
+	if *version {
+		info, ok := readVersion()
+		if !ok {
+			log.Fatal("build information unavailable")
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(info); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if port == nil || *port == "" {
 		panic("Port is required")
 	}
@@ -72,6 +83,7 @@ func main() {
 		*port = ":" + *port
 	}
 
+	initFeed()
 	log.Println("Using feed file: " + file)
 
 	handler := loggingMiddleware(newMux())
@@ -95,6 +107,7 @@ func newMux() *http.ServeMux {
 		assets.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /feed.json", handleFeedJSON)
+	mux.HandleFunc("GET /version", handleVersion)
 	mux.HandleFunc("GET /{$}", handleIndex)
 	mux.HandleFunc("POST /{$}", handleCreate)
 	mux.HandleFunc("POST /share", handleShare)
