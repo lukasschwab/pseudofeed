@@ -11,7 +11,7 @@ import (
 	"github.com/lukasschwab/go-jsonfeed"
 )
 
-func handleShare(w http.ResponseWriter, r *http.Request) {
+func (a *app) handleShare(w http.ResponseWriter, r *http.Request) {
 	// Accept an OS-initiated navigation or our own form, not a form
 	// posted by another website (even one on the same tailnet).
 	switch r.Header.Get("Sec-Fetch-Site") {
@@ -36,7 +36,7 @@ func handleShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := saveItem(item); err != nil {
+	if err := a.saveItem(item); err != nil {
 		log.Printf("Saving shared link: %v", err)
 		http.Error(w, "Could not save the shared link.", http.StatusInternalServerError)
 		return

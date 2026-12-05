@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"mime"
 	"slices"
 	"strings"
 
@@ -31,35 +32,24 @@ var htmlTemplate string
 //go:embed static
 var staticFiles embed.FS
 
-var (
-	file string
-	tmpl *template.Template
-)
+type app struct {
+	feedPath             string
+	tmpl                 *template.Template
+	formOriginProtection http.CrossOriginProtection
+}
 
-func initFeed() {
-	userConfigDir, err := os.UserConfigDir()
-	if err != nil {
-		panic(err)
-	}
-	file = filepath.Join(userConfigDir, ApplicationName)
-
+func initFeed(feedPath string) error {
 	// Initialize the feed file if it doesn't exist.
-	if _, err := os.Stat(file); os.IsNotExist(err) {
-		log.Println("Creating new feed file: " + file)
-		feed := jsonfeed.NewFeed("Pseudofeed Pages", []jsonfeed.Item{})
-		bytes, err := feed.ToJSON()
-		if err != nil {
-			panic(err)
-		}
-		if err := os.WriteFile(file, bytes, 0644); err != nil {
-			panic(err)
-		}
+	if _, err := os.Stat(feedPath); !os.IsNotExist(err) {
+		return err
 	}
-
-	tmpl, err = template.New("html").Parse(htmlTemplate)
+	log.Println("Creating new feed file: " + feedPath)
+	feed := jsonfeed.NewFeed("Pseudofeed Pages", []jsonfeed.Item{})
+	data, err := feed.ToJSON()
 	if err != nil {
-		panic(err)
+		return err
 	}
+	return os.WriteFile(feedPath, data, 0644)
 }
 
 func main() {
@@ -83,18 +73,32 @@ func main() {
 		*port = ":" + *port
 	}
 
-	initFeed()
-	log.Println("Using feed file: " + file)
-
-	handler := loggingMiddleware(newMux())
+	userConfigDir, err := os.UserConfigDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	feedPath := filepath.Join(userConfigDir, ApplicationName)
+	mux, err := newMux(feedPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Println("Using feed file: " + feedPath)
 
 	log.Printf("Listening on %s", *port)
-	if err := http.ListenAndServe(*port, handler); err != nil {
+	if err := http.ListenAndServe(*port, loggingMiddleware(mux)); err != nil {
 		panic(err)
 	}
 }
 
-func newMux() *http.ServeMux {
+func newMux(feedPath string) (*http.ServeMux, error) {
+	tmpl, err := template.New("html").Parse(htmlTemplate)
+	if err != nil {
+		return nil, fmt.Errorf("parsing index template: %w", err)
+	}
+	if err := initFeed(feedPath); err != nil {
+		return nil, fmt.Errorf("initializing feed: %w", err)
+	}
+	a := &app{feedPath: feedPath, tmpl: tmpl}
 	mux := http.NewServeMux()
 	assets := http.FileServerFS(staticFiles)
 	mux.Handle("GET /static/", assets)
@@ -106,12 +110,12 @@ func newMux() *http.ServeMux {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		assets.ServeHTTP(w, r)
 	})
-	mux.HandleFunc("GET /feed.json", handleFeedJSON)
+	mux.HandleFunc("GET /feed.json", a.handleFeedJSON)
 	mux.HandleFunc("GET /version", handleVersion)
-	mux.HandleFunc("GET /{$}", handleIndex)
-	mux.HandleFunc("POST /{$}", handleCreate)
-	mux.HandleFunc("POST /share", handleShare)
-	return mux
+	mux.HandleFunc("GET /{$}", a.handleIndex)
+	mux.HandleFunc("POST /{$}", a.handleCreate)
+	mux.HandleFunc("POST /share", a.handleShare)
+	return mux, nil
 }
 
 func loggingMiddleware(next http.Handler) http.Handler {
@@ -132,8 +136,8 @@ func writeJSONError(w http.ResponseWriter, status int, errMsg string, raw error)
 	json.NewEncoder(w).Encode(resp)
 }
 
-func handleFeedJSON(w http.ResponseWriter, r *http.Request) {
-	raw, err := os.ReadFile(file)
+func (a *app) handleFeedJSON(w http.ResponseWriter, r *http.Request) {
+	raw, err := os.ReadFile(a.feedPath)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "Error reading file", err)
 		return
@@ -142,8 +146,8 @@ func handleFeedJSON(w http.ResponseWriter, r *http.Request) {
 	w.Write(raw)
 }
 
-func handleIndex(w http.ResponseWriter, r *http.Request) {
-	raw, err := os.ReadFile(file)
+func (a *app) handleIndex(w http.ResponseWriter, r *http.Request) {
+	raw, err := os.ReadFile(a.feedPath)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "Error reading file", err)
 		return
@@ -162,19 +166,32 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := tmpl.Execute(w, feed.Items); err != nil {
+	if err := a.tmpl.Execute(w, feed.Items); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "Error executing template", err)
 		return
 	}
 }
 
-func handleCreate(w http.ResponseWriter, r *http.Request) {
+func (a *app) handleCreate(w http.ResponseWriter, r *http.Request) {
 	type Request struct {
 		URL string `json:"url"`
 	}
 
-	req := new(Request)
-	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
+	var req Request
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	isForm := mediaType == "application/x-www-form-urlencoded"
+	if isForm {
+		if err := a.formOriginProtection.Check(r); err != nil {
+			writeJSONError(w, http.StatusForbidden, "Submit the form from the pseudofeed page", nil)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		if err := r.ParseForm(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "Invalid request", err)
+			return
+		}
+		req.URL = r.PostForm.Get("url")
+	} else if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "Invalid request", err)
 		return
 	}
@@ -183,15 +200,19 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := saveItem(toNewItem(req.URL, time.Now())); err != nil {
+	if err := a.saveItem(toNewItem(req.URL, time.Now())); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "Could not save item", err)
+		return
+	}
+	if isForm {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
 }
 
-func saveItem(item jsonfeed.Item) error {
-	raw, err := os.ReadFile(file)
+func (a *app) saveItem(item jsonfeed.Item) error {
+	raw, err := os.ReadFile(a.feedPath)
 	if err != nil {
 		return err
 	}
@@ -211,7 +232,7 @@ func saveItem(item jsonfeed.Item) error {
 		return err
 	}
 
-	return os.WriteFile(file, bytes, 0644)
+	return os.WriteFile(a.feedPath, bytes, 0644)
 }
 
 func toNewItem(data string, now time.Time) jsonfeed.Item {
