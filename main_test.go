@@ -37,8 +37,7 @@ func TestCreate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			server := httptest.NewServer(mux)
-			t.Cleanup(server.Close)
+			server := httptest.NewTestServer(t, mux)
 			client := server.Client()
 			client.CheckRedirect = func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
