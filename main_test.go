@@ -2,9 +2,11 @@ package main
 
 import (
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -30,25 +32,36 @@ func TestCreate(t *testing.T) {
 		{"JSON without content type", "", `{"url":"https://example.com/json"}`, "", "https://example.com/json", http.StatusCreated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			oldFile, oldTemplate := file, tmpl
-			t.Cleanup(func() { file, tmpl = oldFile, oldTemplate })
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-			initFeed()
-			mux := newMux()
+			t.Parallel()
+			mux, err := newMux(filepath.Join(t.TempDir(), "feed.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+			client := server.Client()
+			client.CheckRedirect = func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			}
 
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
-			req.Header.Set("Content-Type", tc.contentType)
+			req, err := http.NewRequest(http.MethodPost, server.URL+"/", strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
 			if tc.fetchSite != "" {
 				req.Header.Set("Sec-Fetch-Site", tc.fetchSite)
 			}
-			res := httptest.NewRecorder()
-			mux.ServeHTTP(res, req)
-			assert.Equal(t, tc.wantStatus, res.Code)
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			assert.Equal(t, tc.wantStatus, res.StatusCode)
 
-			feed := httptest.NewRecorder()
-			mux.ServeHTTP(feed, httptest.NewRequest(http.MethodGet, "/feed.json", nil))
-			assert.Equal(t, http.StatusOK, feed.Code)
-			saved, err := jsonfeed.Parse(feed.Body.Bytes())
+			saved, err := jsonfeed.Parse(getBody(t, client, server.URL+"/feed.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,15 +74,30 @@ func TestCreate(t *testing.T) {
 			}
 			assert.Equal(t, tc.wantURL, opt.ToString(saved.Items[0].URL))
 			if tc.wantStatus == http.StatusSeeOther {
-				location := res.Header().Get("Location")
+				location := res.Header.Get("Location")
 				assert.Equal(t, "/", location)
-				index := httptest.NewRecorder()
-				mux.ServeHTTP(index, httptest.NewRequest(http.MethodGet, location, nil))
-				assert.Equal(t, http.StatusOK, index.Code)
-				assert.True(t, strings.Contains(html.UnescapeString(index.Body.String()), `href="`+tc.wantURL+`"`))
+				index := getBody(t, client, server.URL+location)
+				assert.True(t, strings.Contains(html.UnescapeString(string(index)), `href="`+tc.wantURL+`"`))
 			}
 		})
 	}
+}
+
+func getBody(t *testing.T, client *http.Client, url string) []byte {
+	t.Helper()
+	res, err := client.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: got status %d: %s", url, res.StatusCode, body)
+	}
+	return body
 }
 
 func TestToNewItem(t *testing.T) {
