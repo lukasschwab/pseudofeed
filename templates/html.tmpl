@@ -86,10 +86,7 @@
 
 <details>
     <summary>Add an item...</summary>
-    <form id="textForm" 
-        action="/" method="post" target="oubliette"
-        onsubmit="this.submit(); window.location.reload(); return false;"
-    >
+    <form action="/" method="post">
         <div class="form-group">
             <label for="url">URL</label>
             <input type="url" class="form-control" id="url" name="url" required>
@@ -97,8 +94,7 @@
         <label>Submit</label>
         <button type="submit" class="btn btn-primary">Submit</button>
     </form>
-    <!-- Direct the AJAX response to this hidden iframe: prevent replacing DOM with JSON. -->
-    <iframe name="oubliette" style="display: none;"></iframe>
+
 </details>
 
 <table class="table">

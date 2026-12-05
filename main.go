@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"mime"
 	"slices"
 	"strings"
 
@@ -32,8 +33,9 @@ var htmlTemplate string
 var staticFiles embed.FS
 
 var (
-	file string
-	tmpl *template.Template
+	file                 string
+	tmpl                 *template.Template
+	formOriginProtection http.CrossOriginProtection
 )
 
 func initFeed() {
@@ -173,8 +175,21 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 		URL string `json:"url"`
 	}
 
-	req := new(Request)
-	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
+	var req Request
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	isForm := mediaType == "application/x-www-form-urlencoded"
+	if isForm {
+		if err := formOriginProtection.Check(r); err != nil {
+			writeJSONError(w, http.StatusForbidden, "Submit the form from the pseudofeed page", nil)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		if err := r.ParseForm(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "Invalid request", err)
+			return
+		}
+		req.URL = r.PostForm.Get("url")
+	} else if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "Invalid request", err)
 		return
 	}
@@ -185,6 +200,10 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 
 	if err := saveItem(toNewItem(req.URL, time.Now())); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "Could not save item", err)
+		return
+	}
+	if isForm {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
