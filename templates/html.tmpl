@@ -17,13 +17,9 @@
             font-size: x-large;
         }
 
-        /* Bodge: don't wrap dates. */
-        table tbody tr td:nth-child(4) {
-            white-space: nowrap;
-        }
-
         /* Tables (from blog) */
         table {
+            width: 100%;
             font-size: x-large;
             border-spacing: 0;
         }
@@ -41,9 +37,16 @@
             background-color: #f9f9f9;
         }
 
-        .date {
-            text-align: right;
-            font-family: monospace;
+        td:first-child {
+            white-space: nowrap;
+        }
+
+        td:last-child {
+            width: 100%;
+            max-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         /* Form */
